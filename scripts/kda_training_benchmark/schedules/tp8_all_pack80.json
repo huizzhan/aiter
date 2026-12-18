@@ -1,0 +1,1 @@
+{"name": "tp8_all_pack80", "note": "Sensitivity: every micro-batch is pack80 (20864+4992+6912).", "microbatches": ["pack80","pack80","pack80","pack80","pack80","pack80","pack80","pack80"]}

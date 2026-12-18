@@ -1,0 +1,1 @@
+{"name": "tp8_synth_single32k", "note": "Synthetic long-segment bound: one 32768-token segment per micro-batch (not a documented pack).", "microbatches": [{"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}, {"cu_padded": [0, 32768]}]}
