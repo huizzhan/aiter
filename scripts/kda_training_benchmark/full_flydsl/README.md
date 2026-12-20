@@ -3,18 +3,19 @@
 ## MI350X mixed replay
 
 On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
-**247.92 to 170.11 ms/step** (31.39% less time, 1.46x speedup). The previous
-FlyDSL forward `7ab19b1d` took 183.25 ms/step in the same run; `d3b6da95`
-puts its `lower_bound` diagonal tiles back on MFMA and still passes the
-per-layer accumulated gradient check below. The older `c57dbae8` fails that
-check. Peak extra allocation increased from 6.57 to 9.50 GiB versus the
-original, unchanged versus previous FlyDSL.
+**247.50 to 161.97 ms/step** (34.56% less time, 1.53x speedup). The previous
+FlyDSL backward `d6a4135f` took 170.02 ms/step in the same run; `9b3ecb3d`
+loads the dhu kernel's transposed qg / w tiles as whole 128-byte rows and
+gives bit-identical gradients. Both use forward `d3b6da95`, which passes the
+per-layer accumulated gradient check below; the older forward `c57dbae8`
+fails that check. Peak extra allocation increased from 6.57 to 9.50 GiB
+versus the original, unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 247.92, 248.10, 247.69 | 94.26 | 153.54 | 247.92 |
-| Previous: `7ab19b1d` + `d6a4135f` | 182.80, 183.25, 184.03 | 63.34 | 119.92 | 183.25 |
-| FlyDSL: `d3b6da95` + `d6a4135f` | 170.05, 170.11, 170.26 | 49.91 | 120.21 | 170.11 |
+| Base: Triton + FlyDSL `a0c36368` | 247.36, 247.50, 248.26 | 94.16 | 153.35 | 247.50 |
+| Previous: `d3b6da95` + `d6a4135f` | 170.02, 169.99, 170.07 | 50.04 | 120.01 | 170.02 |
+| FlyDSL: `d3b6da95` + `9b3ecb3d` | 162.45, 161.97, 161.92 | 50.05 | 112.06 | 161.97 |
 
 Measured 2026-12-20 on b08-2 in one full comparison (opbench and all seven
 replay schedules, `--previous`, `--profile`), after the accuracy phase passed.
@@ -37,13 +38,15 @@ end-to-end training speedups.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
 - Accuracy is a separate full-tensor comparison against the base saved path.
-  `d3b6da95` passed all 96 single-call checks (TP1/4/8, four packs, output
-  and seven gradients, seed 77; worst relative L2 0.00139) and all seven TP8
-  replays call by call: 336 calls (output, five input gradients, the call's
-  own `A_log` and `dt_bias` gradients) and 336 per-layer accumulated
-  parameter gradients, worst relative L2 0.00184. Zero out-of-tolerance
-  elements, zero non-finite values on either side. `7ab19b1d` passed the
-  same checks in its own run. `c57dbae8` passes the
+  `d3b6da95` + `9b3ecb3d` passed all 96 single-call checks (TP1/4/8, four
+  packs, output and seven gradients, seed 77; worst relative L2 0.00139) and
+  all seven TP8 replays call by call: 336 calls (output, five input
+  gradients, the call's own `A_log` and `dt_bias` gradients) and 336
+  per-layer accumulated parameter gradients, worst relative L2 0.00184. Zero
+  out-of-tolerance elements, zero non-finite values on either side. Its seven
+  gradients are bit-identical to `d6a4135f`'s in all 12 single-call cases.
+  The earlier forward `7ab19b1d` passed the same checks in its own run.
+  `c57dbae8` passes the
   single-call checks but not the replays: each layer's `dt_bias` gradient
   accumulated over its microbatches had 1 element out of tolerance in
   `tp8_all_pack100` and 3 in `tp8_all_pack83`. The tensors were not
@@ -58,27 +61,27 @@ Its AITER source is the document baseline `a0c36368019dca69628f1d86680be9453be94
 (Triton forward, FlyDSL backward). Keep that checkout unchanged.
 
 From the benchmark checkout root, use fresh sibling worktrees at the exact
-forward revisions and overlay only the backward PR's AITER additions. Keep one
-worktree per revision so neither replaces the other. Fetch the pinned commits,
-not moving branch tips.
+forward revision and overlay only the backward PR's AITER additions. Keep one
+worktree per backward revision so neither replaces the other. Fetch the pinned
+commits, not moving branch tips.
 
 ```bash
 set -euo pipefail
 fwd=d3b6da95c64eadbef56abb09fe391743846a0bc7
-old=7ab19b1daaa09c50f3801719c5ae06b173c3f0a0
-bwd=d6a4135fcb5dbe318bdc5e2190c40c03744759f0
+bwd=9b3ecb3d75ed3d19f6ff38e3ed625d53d9f34b7f
+old=d6a4135fcb5dbe318bdc5e2190c40c03744759f0
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
-git fetch --no-tags https://github.com/ROCm/aiter.git "$fwd" "$old" "$bwd"
+git fetch --no-tags https://github.com/ROCm/aiter.git "$fwd" "$bwd" "$old"
 git submodule update --init --recursive
-prepare() {
-    git worktree add --detach "$1" "$2"
-    git diff --binary 6d432d9671ce0b21621d650f81f600ad8d7782f2 "$bwd" -- aiter/ |
+prepare() {  # worktree, backward revision
+    git worktree add --detach "$1" "$fwd"
+    git diff --binary 6d432d9671ce0b21621d650f81f600ad8d7782f2 "$2" -- aiter/ |
         git -C "$1" apply -
     git -C "$1" submodule update --init --recursive
 }
 prepare "$previous" "$old"
-prepare "$fly" "$fwd"
+prepare "$fly" "$bwd"
 ```
 
 This includes backward configuration tables, varlen helpers and delta-H.
