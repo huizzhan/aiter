@@ -5,6 +5,11 @@ using random inputs. TP1, TP4 and TP8 describe **local head counts** (96, 24,
 12), not the number of GPUs to launch. The TP8 replay models KDA calls on one
 rank only. It does not measure communication, other layers or end-to-end training.
 
+**Latest [MI350X mixed replay](full_flydsl/README.md): 248.47 → 170.33 ms/step**
+on the same device (original vs segmented FlyDSL forward `c57dbae8` with
+backward `d6a4135f`). The MI355X proxy below is a separate historical run;
+do not use its 223.84 ms/step as the denominator for this comparison.
+
 ## Environment and reproduction
 
 The baseline uses the unmodified [ROCm/aiter source tree](https://github.com/ROCm/aiter/tree/a0c36368019dca69628f1d86680be9453be94b72)

@@ -1,4 +1,4 @@
-"""Run serial base/FlyDSL pairs in fresh processes on one visible GPU."""
+"""Alternate base, optional previous FlyDSL, and current FlyDSL on one GPU."""
 
 import argparse
 import json
@@ -20,42 +20,52 @@ PROXY = "tp8_proxy_4packs_x2"
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base", type=Path, default=BENCH.parents[1])
+    p.add_argument("--previous", type=Path, help="Also run the pre-segmentation FlyDSL tree")
     p.add_argument("--flydsl", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--reps", type=int, default=2)
+    p.add_argument("--reps", type=int, default=3)
     p.add_argument("--profile", action="store_true")
-    p.add_argument("--dry-run", action="store_true", help="List jobs without imports or writes")
-    p.add_argument("--accuracy-only", action="store_true")
+    p.add_argument("--dry-run", action="store_true", help="List jobs without running benchmarks")
+    scope = p.add_mutually_exclusive_group()
+    scope.add_argument("--accuracy-only", action="store_true")
+    scope.add_argument("--mixed-only", action="store_true", help="Full accuracy, then only TP8 mixed replay")
     args = p.parse_args()
-    roots = {"base": args.base.resolve(), "flydsl": args.flydsl.resolve()}
+    roots = {"base": args.base.resolve()}
+    if args.previous:
+        roots["previous"] = args.previous.resolve()
+    roots["flydsl"] = args.flydsl.resolve()
+    modes = list(roots)
     out = args.out.resolve()
     if args.reps < 1:
         p.error("--reps must be positive")
     schedules = sorted((BENCH / "schedules").glob("tp8_*.json"))
-    if len(schedules) != 7:
+    if len(schedules) != 7 or PROXY not in {s.stem for s in schedules}:
         p.error("Expected seven TP8 schedules")
+    if args.mixed_only:
+        schedules = [s for s in schedules if s.stem == PROXY]
     if not args.dry_run:
         for mode, root in roots.items():
             ops = root / "aiter/ops/flydsl"
             required = ["kda_chunk_bwd.py"]
-            if mode == "flydsl":
+            if mode != "base":
                 required += ["kda_chunk_fwd.py", "kernels/kda_chunk_delta_h.py"]
             for filename in required:
                 if not (ops / filename).is_file():
                     p.error(f"Missing {mode} source: {ops / filename}")
-        if roots["base"] == roots["flydsl"]:
+        if len(set(roots.values())) != len(roots):
             p.error("Use distinct source trees")
         out.mkdir(parents=True, exist_ok=False)
 
     def job(mode, directory, name, entry, *params):
-        command = [sys.executable, "-u", str(HERE / "launch.py"), mode, entry, *map(str, params)]
+        backend = "base" if mode == "base" else "flydsl"
+        command = [sys.executable, "-u", str(HERE / "launch.py"), backend, entry, *map(str, params)]
         print(directory.relative_to(out), *command[3:], flush=True)
         if args.dry_run:
             return
         root = roots[mode]
         cache = out / "cache" / mode
         env = os.environ.copy()
-        for var in ("AITER_KDA_SAVE_FWD_STATE", "AITER_KDA_FLYDSL_PROFILE",
+        for var in ("AITER_KDA_FWD_AFFINE", "AITER_KDA_SAVE_FWD_STATE", "AITER_KDA_FLYDSL_PROFILE",
                     "AITER_KDA_FLYDSL_CHECK", "AITER_CONFIG_KDA_CHUNK_BWD",
                     "AITER_CONFIG_KDA_CHUNK_FWD_FLYDSL"):
             env.pop(var, None)
@@ -87,22 +97,25 @@ def main():
                 ref = (Path(scratch.name) if scratch else out) / f"{name}.pt"
                 params = ("--tp", tp, "--pack", pack, "--ref", ref)
                 job("base", acc, name + "_dump", "accuracy", "dump", *params)
-                job("flydsl", acc, name, "accuracy", "check", *params, "--out", acc / f"{name}.json")
+                for mode in modes[1:]:
+                    dest = acc if mode == "flydsl" else acc / mode
+                    job(mode, dest, name, "accuracy", "check", *params, "--out", dest / f"{name}.json")
             finally:
                 if scratch:
                     scratch.cleanup()
     if args.accuracy_only:
         return
 
-    for tp in (8, 4, 1):
+    bench_tps = () if args.mixed_only else (8, 4, 1)
+    for tp in bench_tps:
         for rep in range(1, args.reps + 1):
-            for mode in MODES:
+            for mode in modes:
                 directory = out / mode / f"r{rep}"
-                extra = ["--profile"] if args.profile and rep == 1 else []
+                extra = ["--profile"] if args.profile else []
                 job(mode, directory, f"opbench_tp{tp}", "bench", "--tp", tp, *extra)
     for schedule in schedules:
         for rep in range(1, args.reps + 1):
-            for mode in MODES:
+            for mode in modes:
                 directory = out / mode / f"r{rep}" / "replay"
                 extra = []
                 if args.profile and rep == 1 and schedule.stem == PROXY:
@@ -111,6 +124,7 @@ def main():
                     "--out", directory / schedule.name, *extra)
     if not args.dry_run:
         (out / "complete.json").write_text(json.dumps({
+            "modes": modes, "mixed_only": args.mixed_only,
             "reps": args.reps, "schedules": [s.stem for s in schedules],
         }))
 
