@@ -2,16 +2,21 @@
 
 ## MI350X mixed replay
 
-On one AMD Instinct MI350X, the segmented FlyDSL path reduced KDA time from
-**248.47 to 170.33 ms/step** (31.45% less time, 1.46x speedup). The previous
-FlyDSL path took 188.81 ms/step. Peak extra allocation increased from 6.57
-to 9.50 GiB versus the original, unchanged versus previous FlyDSL.
+On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
+**247.58 to 182.79 ms/step** (26.17% less time, 1.35x speedup). The previous
+FlyDSL forward `c57dbae8` took 169.36 ms/step but fails the per-layer
+accumulated gradient check below; `7ab19b1d` fixes that at the cost of a
+slower forward. Peak extra allocation increased from 6.57 to 9.50 GiB versus
+the original, unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 247.29, 248.47, 248.65 | 94.58 | 153.89 | 248.47 |
-| Previous: `da7a85c7` + `d6a4135f` | 188.74, 188.94, 188.81 | 68.26 | 120.60 | 188.81 |
-| Segmented: `c57dbae8` + `d6a4135f` | 170.05, 170.33, 170.93 | 49.89 | 120.43 | 170.33 |
+| Base: Triton + FlyDSL `a0c36368` | 247.12, 247.97, 247.58 | 94.27 | 153.27 | 247.58 |
+| Previous: `c57dbae8` + `d6a4135f` (fails accumulated check) | 169.35, 169.36, 169.57 | 49.71 | 119.67 | 169.36 |
+| FlyDSL: `7ab19b1d` + `d6a4135f` | 182.79, 183.18, 182.73 | 63.05 | 119.90 | 182.79 |
+
+Measured 2026-12-20 on b08-2 in one full comparison (opbench and all seven
+replay schedules, `--previous`, `--profile`), after the accuracy phase passed.
 
 The [mixed schedule](../schedules/tp8_proxy_4packs_x2.json) is still a proxy:
 packs 80, 83, 94 and 100 repeated twice, not captured training inputs.
@@ -22,7 +27,7 @@ end-to-end training speedups.
 - TP8 means 12 local heads, not eight devices. Each of eight microbatches
   uses 32,768 tokens, six layers, fresh cumulative lengths per step and
   microbatch, and backward in reverse layer order. Replay seed: 1234.
-- Run base, previous, segmented on the same card in that order, three times.
+- Run base, previous, FlyDSL on the same card in that order, three times.
   Each process warms up for two steps, then measures three rounds of ten
   steps. Sum 48 forward and 48 backward event spans separately per step.
   Take the median of the three round means for each direction, then add
@@ -30,11 +35,17 @@ end-to-end training speedups.
   independently; displayed forward and backward need not add to total.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
-- Accuracy is a separate full-tensor comparison against the base saved path,
-  seed 77. Both FlyDSL versions passed all 96 checks each (TP1/4/8, four
-  packs, output and seven gradients): zero out-of-tolerance elements, zero
-  non-finite values on either side, worst relative L2 0.003717. The tensors
-  were not bit-identical to base.
+- Accuracy is a separate full-tensor comparison against the base saved path.
+  `7ab19b1d` passed all 96 single-call checks (TP1/4/8, four packs, output
+  and seven gradients, seed 77; worst relative L2 0.00138) and all seven TP8
+  replays call by call: 336 calls (output, five input gradients, the call's
+  own `A_log` and `dt_bias` gradients) and 336 per-layer accumulated
+  parameter gradients, worst relative L2 0.00182. Zero out-of-tolerance
+  elements, zero non-finite values on either side. `c57dbae8` passes the
+  single-call checks but not the replays: each layer's `dt_bias` gradient
+  accumulated over its microbatches had 1 element out of tolerance in
+  `tp8_all_pack100` and 3 in `tp8_all_pack83`. The tensors were not
+  bit-identical to base.
 
 ## Prepare source trees
 
@@ -45,14 +56,14 @@ Its AITER source is the document baseline `a0c36368019dca69628f1d86680be9453be94
 (Triton forward, FlyDSL backward). Keep that checkout unchanged.
 
 From the benchmark checkout root, use fresh sibling worktrees at the exact
-forward revisions and overlay only the backward PR's AITER additions. The two
-revisions have different parents; switching from one to the other loses the
-first implementation. Fetch the pinned commits, not moving branch tips.
+forward revisions and overlay only the backward PR's AITER additions. Keep one
+worktree per revision so neither replaces the other. Fetch the pinned commits,
+not moving branch tips.
 
 ```bash
 set -euo pipefail
-fwd=c57dbae8b684154fa57f198a789e33a364812a08
-old=da7a85c727be67b59b6c9ce6fe8d7d15ec4f74af
+fwd=7ab19b1daaa09c50f3801719c5ae06b173c3f0a0
+old=c57dbae8b684154fa57f198a789e33a364812a08
 bwd=d6a4135fcb5dbe318bdc5e2190c40c03744759f0
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
