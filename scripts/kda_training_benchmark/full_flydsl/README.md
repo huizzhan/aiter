@@ -87,6 +87,12 @@ python3 "$ff/classify.py" --tree "$fly" --out "$out/kernels.json" \
 ```
 
 `--dry-run` needs only Python and lists the jobs without starting them.
+`--resume` reuses `--out`, skips jobs with a `.done` marker and reruns
+interrupted ones (their old log is kept as `.log.retryN`). `--only` runs
+selected units into the same `--out`, one GPU each, for example
+`acc:tp1_pack94`, `racc:tp8_synth_single32k`, `bench:tp4` or
+`replay:tp8_proxy_4packs_x2`; a final `--resume` run without `--only`
+writes `complete.json` once every unit is done.
 Replace `--mixed-only` with `--accuracy-only` for just the first phase.
 Remove `--mixed-only` to include opbench and all seven replay schedules.
 Omit `--previous` and its value for a two-way comparison. For each TP and pack, compare
