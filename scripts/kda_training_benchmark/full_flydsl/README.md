@@ -3,17 +3,18 @@
 ## MI350X mixed replay
 
 On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
-**247.58 to 182.79 ms/step** (26.17% less time, 1.35x speedup). The previous
-FlyDSL forward `c57dbae8` took 169.36 ms/step but fails the per-layer
-accumulated gradient check below; `7ab19b1d` fixes that at the cost of a
-slower forward. Peak extra allocation increased from 6.57 to 9.50 GiB versus
-the original, unchanged versus previous FlyDSL.
+**247.92 to 170.11 ms/step** (31.39% less time, 1.46x speedup). The previous
+FlyDSL forward `7ab19b1d` took 183.25 ms/step in the same run; `d3b6da95`
+puts its `lower_bound` diagonal tiles back on MFMA and still passes the
+per-layer accumulated gradient check below. The older `c57dbae8` fails that
+check. Peak extra allocation increased from 6.57 to 9.50 GiB versus the
+original, unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 247.12, 247.97, 247.58 | 94.27 | 153.27 | 247.58 |
-| Previous: `c57dbae8` + `d6a4135f` (fails accumulated check) | 169.35, 169.36, 169.57 | 49.71 | 119.67 | 169.36 |
-| FlyDSL: `7ab19b1d` + `d6a4135f` | 182.79, 183.18, 182.73 | 63.05 | 119.90 | 182.79 |
+| Base: Triton + FlyDSL `a0c36368` | 247.92, 248.10, 247.69 | 94.26 | 153.54 | 247.92 |
+| Previous: `7ab19b1d` + `d6a4135f` | 182.80, 183.25, 184.03 | 63.34 | 119.92 | 183.25 |
+| FlyDSL: `d3b6da95` + `d6a4135f` | 170.05, 170.11, 170.26 | 49.91 | 120.21 | 170.11 |
 
 Measured 2026-12-20 on b08-2 in one full comparison (opbench and all seven
 replay schedules, `--previous`, `--profile`), after the accuracy phase passed.
@@ -36,12 +37,13 @@ end-to-end training speedups.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
 - Accuracy is a separate full-tensor comparison against the base saved path.
-  `7ab19b1d` passed all 96 single-call checks (TP1/4/8, four packs, output
-  and seven gradients, seed 77; worst relative L2 0.00138) and all seven TP8
+  `d3b6da95` passed all 96 single-call checks (TP1/4/8, four packs, output
+  and seven gradients, seed 77; worst relative L2 0.00139) and all seven TP8
   replays call by call: 336 calls (output, five input gradients, the call's
   own `A_log` and `dt_bias` gradients) and 336 per-layer accumulated
-  parameter gradients, worst relative L2 0.00182. Zero out-of-tolerance
-  elements, zero non-finite values on either side. `c57dbae8` passes the
+  parameter gradients, worst relative L2 0.00184. Zero out-of-tolerance
+  elements, zero non-finite values on either side. `7ab19b1d` passed the
+  same checks in its own run. `c57dbae8` passes the
   single-call checks but not the replays: each layer's `dt_bias` gradient
   accumulated over its microbatches had 1 element out of tolerance in
   `tp8_all_pack100` and 3 in `tp8_all_pack83`. The tensors were not
@@ -62,8 +64,8 @@ not moving branch tips.
 
 ```bash
 set -euo pipefail
-fwd=7ab19b1daaa09c50f3801719c5ae06b173c3f0a0
-old=c57dbae8b684154fa57f198a789e33a364812a08
+fwd=d3b6da95c64eadbef56abb09fe391743846a0bc7
+old=7ab19b1daaa09c50f3801719c5ae06b173c3f0a0
 bwd=d6a4135fcb5dbe318bdc5e2190c40c03744759f0
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
