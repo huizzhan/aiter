@@ -11,6 +11,7 @@ SCRIPTS = {
     "bench": HERE.parent / "bench_kda.py",
     "replay": HERE.parent / "kda_step_replay.py",
     "accuracy": HERE / "accuracy.py",
+    "replay_accuracy": HERE / "replay_accuracy.py",
 }
 
 

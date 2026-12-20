@@ -41,8 +41,7 @@ def main():
     schedules = sorted((BENCH / "schedules").glob("tp8_*.json"))
     if len(schedules) != 7 or PROXY not in {s.stem for s in schedules}:
         p.error("Expected seven TP8 schedules")
-    if args.mixed_only:
-        schedules = [s for s in schedules if s.stem == PROXY]
+    timed = [s for s in schedules if s.stem == PROXY] if args.mixed_only else schedules
     if not args.dry_run:
         for mode, root in roots.items():
             ops = root / "aiter/ops/flydsl"
@@ -103,6 +102,21 @@ def main():
             finally:
                 if scratch:
                     scratch.cleanup()
+    # Every TP8 schedule, one replay step call by call (~24 GiB per base dump, one at a time).
+    for schedule in schedules:
+        name = schedule.stem
+        scratch = None if args.dry_run else tempfile.TemporaryDirectory(dir=out)
+        try:
+            ref = (Path(scratch.name) if scratch else out) / name
+            params = ("--schedule", schedule, "--ref", ref)
+            job("base", acc / "replay", name + "_dump", "replay_accuracy", "dump", *params)
+            for mode in modes[1:]:
+                dest = acc / "replay" if mode == "flydsl" else acc / mode / "replay"
+                job(mode, dest, name, "replay_accuracy", "check", *params,
+                    "--out", dest / f"{name}.json")
+        finally:
+            if scratch:
+                scratch.cleanup()
     if args.accuracy_only:
         return
 
@@ -113,7 +127,7 @@ def main():
                 directory = out / mode / f"r{rep}"
                 extra = ["--profile"] if args.profile else []
                 job(mode, directory, f"opbench_tp{tp}", "bench", "--tp", tp, *extra)
-    for schedule in schedules:
+    for schedule in timed:
         for rep in range(1, args.reps + 1):
             for mode in modes:
                 directory = out / mode / f"r{rep}" / "replay"
@@ -125,7 +139,8 @@ def main():
     if not args.dry_run:
         (out / "complete.json").write_text(json.dumps({
             "modes": modes, "mixed_only": args.mixed_only,
-            "reps": args.reps, "schedules": [s.stem for s in schedules],
+            "reps": args.reps, "schedules": [s.stem for s in timed],
+            "replay_accuracy": [s.stem for s in schedules],
         }))
 
 

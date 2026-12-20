@@ -39,6 +39,35 @@ def accuracy(directory, mode):
             raise SystemExit(f"Failed or incomplete accuracy: {case}")
         worst = max(worst, *(r["rel_l2"] for r in rows))
     print(f"{mode}: 96/96 finite and within tolerance, max relative L2 {worst:.6g}")
+    replay_accuracy(directory / "replay", mode)
+
+
+def replay_accuracy(directory, mode):
+    names = sorted(s.stem for s in (BENCH / "schedules").glob("tp8_*.json"))
+    call = {"o", "dq", "dk", "dv", "dg", "dbeta"}
+    worst, n_call, n_accum = 0.0, 0, 0
+    for name in names:
+        report = directory / f"{name}.json"
+        if not report.is_file():
+            raise SystemExit(f"Missing replay accuracy report: {report}")
+        rows = json.loads(report.read_text())
+        items = {}
+        for r in rows:
+            items.setdefault(r["item"], set()).add(r["tensor"])
+        accum = {k for k in items if k.endswith("_accum")}
+        bad = [(r["item"], r["tensor"]) for r in rows
+               if r["n_out_tol"] or r["nonfinite"] or r["ref_nonfinite"]]
+        if (bad or len(items) - len(accum) != 48 or len(accum) != 48
+                or any(items[k] != call for k in items.keys() - accum)
+                or any(items[k] != {"dA_log", "ddt_bias"} for k in accum)):
+            raise SystemExit(f"Failed or incomplete replay accuracy: {report} {bad[:4]}")
+        print(mode, name, "equal", sum(r["equal"] for r in rows), "/", len(rows), "failed []")
+        n_call += len(items) - len(accum)
+        n_accum += len(accum)
+        worst = max(worst, *(r["rel_l2"] for r in rows))
+    print(f"{mode}: {len(names)} replays, {n_call} calls (output and five input gradients) and "
+          f"{n_accum} per-layer accumulated parameter gradients within tolerance, "
+          f"max relative L2 {worst:.6g}")
 
 
 def main():

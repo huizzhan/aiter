@@ -92,6 +92,13 @@ Remove `--mixed-only` to include opbench and all seven replay schedules.
 Omit `--previous` and its value for a two-way comparison. For each TP and pack, compare
 the full output and seven gradients using the original seed and `ref_outputs.run_case`.
 Keep one temporary reference at a time (allow at least 6 GiB for TP1).
+The accuracy phase then replays one step of each of the seven TP8 schedules
+call by call (`replay_accuracy.py`, replay seed 1234): for every microbatch
+and layer it compares the output and the q, k, v, g and beta gradients, and
+after every microbatch each layer's accumulated `A_log` and `dt_bias`
+gradients, layer by layer in microbatch order. Each base dump takes about
+24 GiB; one is kept at a time. These inputs are random and the schedules are
+proxies or synthetic bounds, not captured training data.
 Shape/dtype mismatch, non-finite values on either side or any element with
 `abs(delta) > 0.02 + 0.02 * abs(base)` stop the run. Inspect `accuracy/*.json`
 for counts, maximum absolute error and relative L2. Use a new output directory
