@@ -1,21 +1,32 @@
 """Dump or check one step of a TP8 replay schedule, call by call. Run via launch.py.
 
 Uses the replay's inputs (seed 1234, same generation order) and its autograd function.
-Per (micro-batch, layer): output and the gradients of q, k, v, g and beta. After each
-micro-batch's backward: every layer's accumulated A_log and dt_bias gradient (shared by
-the micro-batches, never summed across layers). ``check`` compares element-wise with
+Per (micro-batch, layer): output, the gradients of q, k, v, g and beta, and that call's own
+A_log and dt_bias gradient (``_param``, taken before it is added to ``.grad``). After each
+micro-batch's backward: every layer's accumulated A_log and dt_bias gradient (``_accum``,
+shared by the micro-batches, never summed across layers). The dump records the schedule,
+seed and source hashes, and ``check`` refuses a dump made for other inputs. ``check`` compares element-wise with
 ``abs(delta) > 0.02 + 0.02 * abs(base)`` and non-finite values on either side.
 Inputs are random and the schedules are proxies or synthetic bounds, not captured
 training data.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
 import torch
 
 import kda_step_replay as rp
+
+SOURCES = ("ops/flydsl/kda_chunk_bwd.py", "ops/flydsl/kda_chunk_fwd.py",
+           "ops/flydsl/kernels/kda_chunk_delta_h.py",
+           "ops/triton/_triton_kernels/kimi_delta_attn/chunk_fwd.py")
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest() if Path(path).is_file() else None
 
 CALL = ("o", "dq", "dk", "dv", "dg", "dbeta")
 PARAM = ("dA_log", "ddt_bias")
@@ -47,8 +58,20 @@ def main():
     args = p.parse_args()
     if args.action == "check" and args.out is None:
         p.error("check requires --out")
+    import aiter
+    root = Path(aiter.__file__).resolve().parent
+    meta = dict(schedule=args.schedule.name, schedule_sha256=sha(args.schedule), seed=args.seed,
+                layers=args.layers, aiter=str(root), sources={s: sha(root / s) for s in SOURCES})
+    print("META", json.dumps(meta), flush=True)
     if args.action == "dump":
         args.ref.mkdir(parents=True, exist_ok=False)
+        (args.ref / "meta.json").write_text(json.dumps(meta, indent=1))
+    else:
+        ref_meta = json.loads((args.ref / "meta.json").read_text())
+        for k in ("schedule_sha256", "seed", "layers"):
+            if ref_meta[k] != meta[k]:
+                raise SystemExit(f"Dump {args.ref} was made with {k}={ref_meta[k]}, not {meta[k]}")
+        print("REF_META", json.dumps(ref_meta), flush=True)
 
     sched = json.loads(args.schedule.read_text())
     mbs = [rp.parse_item(x) for x in sched["microbatches"]]
@@ -59,9 +82,12 @@ def main():
     def rand(*shape):
         return torch.randn(shape, generator=rng, device=dev, dtype=torch.float32)
 
-    params = []
-    for _ in range(L):
+    params, step = [], {}
+    for layer in range(L):
         params.append((rand(H).requires_grad_(), rand(H * rp.D).requires_grad_()))
+        for name, t in zip(PARAM, params[-1]):
+            # Each layer's parameters get exactly one gradient per micro-batch backward.
+            t.register_hook(lambda g, key=(layer, name): step.__setitem__(key, g.detach().clone()))
     inputs = []
     for _, lens in mbs:
         T = sum(lens)
@@ -105,10 +131,14 @@ def main():
             a, b = params[layer]
             outs.append(rp.KDAFunction.apply(q, k, v, g, beta, a, b, meta))
             grads.append(do)
+        step.clear()
         torch.autograd.backward(outs, grads)
+        if len(step) != 2 * L:
+            raise SystemExit(f"micro-batch {m}: expected one gradient per shared parameter, got {sorted(step)}")
         for layer in range(L):
             leaves, _ = inputs[m][layer]
             emit(f"mb{m}_layer{layer}", dict(zip(CALL, [outs[layer]] + [t.grad for t in leaves])))
+            emit(f"mb{m}_layer{layer}_param", {name: step[layer, name] for name in PARAM})
             for t in leaves:
                 t.grad = None
         del outs
@@ -121,8 +151,10 @@ def main():
         return
     args.out.write_text(json.dumps(rows, indent=1, allow_nan=False))
     n = M * L
-    calls = sum(1 for r in rows if not r["item"].endswith("_accum"))
-    print(f"SUMMARY {sched.get('name')} calls={n} tensors={calls} accum_tensors={len(rows) - calls} "
+    calls = sum(1 for r in rows if not r["item"].endswith(("_accum", "_param")))
+    param = sum(1 for r in rows if r["item"].endswith("_param"))
+    print(f"SUMMARY {sched.get('name')} calls={n} tensors={calls} param_tensors={param} "
+          f"accum_tensors={len(rows) - calls - param} "
           f"out_tol={sum(r['n_out_tol'] for r in rows)} "
           f"nonfinite={sum(r['nonfinite'] + r['ref_nonfinite'] for r in rows)} "
           f"worst_rel_l2={max((r['rel_l2'] or 0) for r in rows):.6g}", flush=True)

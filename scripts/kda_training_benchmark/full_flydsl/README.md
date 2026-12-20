@@ -100,9 +100,11 @@ the full output and seven gradients using the original seed and `ref_outputs.run
 Keep one temporary reference at a time (allow at least 6 GiB for TP1).
 The accuracy phase then replays one step of each of the seven TP8 schedules
 call by call (`replay_accuracy.py`, replay seed 1234): for every microbatch
-and layer it compares the output and the q, k, v, g and beta gradients, and
-after every microbatch each layer's accumulated `A_log` and `dt_bias`
-gradients, layer by layer in microbatch order. Each base dump takes about
+and layer it compares the output, the q, k, v, g and beta gradients and that
+call's own `A_log` and `dt_bias` gradients, and after every microbatch each
+layer's accumulated `A_log` and `dt_bias` gradients, layer by layer in
+microbatch order. A check refuses a reference dumped from another schedule,
+seed or layer count. Each base dump takes about
 24 GiB; one is kept at a time. These inputs are random and the schedules are
 proxies or synthetic bounds, not captured training data.
 Shape/dtype mismatch, non-finite values on either side or any element with

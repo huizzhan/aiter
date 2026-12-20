@@ -55,17 +55,20 @@ def replay_accuracy(directory, mode):
         for r in rows:
             items.setdefault(r["item"], set()).add(r["tensor"])
         accum = {k for k in items if k.endswith("_accum")}
+        param = {k for k in items if k.endswith("_param")}
+        calls = items.keys() - accum - param
         bad = [(r["item"], r["tensor"]) for r in rows
                if r["n_out_tol"] or r["nonfinite"] or r["ref_nonfinite"]]
-        if (bad or len(items) - len(accum) != 48 or len(accum) != 48
-                or any(items[k] != call for k in items.keys() - accum)
-                or any(items[k] != {"dA_log", "ddt_bias"} for k in accum)):
+        if (bad or len(calls) != 48 or len(param) != 48 or len(accum) != 48
+                or any(items[k] != call for k in calls)
+                or any(items[k] != {"dA_log", "ddt_bias"} for k in accum | param)):
             raise SystemExit(f"Failed or incomplete replay accuracy: {report} {bad[:4]}")
         print(mode, name, "equal", sum(r["equal"] for r in rows), "/", len(rows), "failed []")
-        n_call += len(items) - len(accum)
+        n_call += len(calls)
         n_accum += len(accum)
         worst = max(worst, *(r["rel_l2"] for r in rows))
-    print(f"{mode}: {len(names)} replays, {n_call} calls (output and five input gradients) and "
+    print(f"{mode}: {len(names)} replays, {n_call} calls (output, five input gradients and the "
+          f"call's own A_log and dt_bias gradients) and "
           f"{n_accum} per-layer accumulated parameter gradients within tolerance, "
           f"max relative L2 {worst:.6g}")
 
