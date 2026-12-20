@@ -5,9 +5,9 @@ using random inputs. TP1, TP4 and TP8 describe **local head counts** (96, 24,
 12), not the number of GPUs to launch. The TP8 replay models KDA calls on one
 rank only. It does not measure communication, other layers or end-to-end training.
 
-**Latest [MI350X mixed replay](full_flydsl/README.md): 247.50 → 161.97 ms/step**
+**Latest [MI350X mixed replay](full_flydsl/README.md): 247.31 → 159.00 ms/step**
 on the same device (original vs FlyDSL forward `d3b6da95` with backward
-`9b3ecb3d`). The earlier forward `c57dbae8` fails the per-layer accumulated
+`04c4a30f`). The earlier forward `c57dbae8` fails the per-layer accumulated
 gradient check. The MI355X proxy below is a separate historical run;
 do not use its 223.84 ms/step as the denominator for this comparison.
 

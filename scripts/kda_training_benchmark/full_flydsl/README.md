@@ -3,19 +3,19 @@
 ## MI350X mixed replay
 
 On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
-**247.50 to 161.97 ms/step** (34.56% less time, 1.53x speedup). The previous
-FlyDSL backward `d6a4135f` took 170.02 ms/step in the same run; `9b3ecb3d`
-loads the dhu kernel's transposed qg / w tiles as whole 128-byte rows and
-gives bit-identical gradients. Both use forward `d3b6da95`, which passes the
-per-layer accumulated gradient check below; the older forward `c57dbae8`
-fails that check. Peak extra allocation increased from 6.57 to 9.50 GiB
-versus the original, unchanged versus previous FlyDSL.
+**247.31 to 159.00 ms/step** (35.71% less time, 1.56x speedup). The previous
+FlyDSL backward `9b3ecb3d` took 161.91 ms/step in the same run; `04c4a30f`
+uses 16x16x32 MFMAs and loads the many-state dhu's do / dv with b128 loads
+through LDS. Both use forward `d3b6da95`, which passes the per-layer
+accumulated gradient check below; the older forward `c57dbae8` fails that
+check. Peak extra allocation increased from 6.57 to 9.50 GiB versus the
+original, unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 247.36, 247.50, 248.26 | 94.16 | 153.35 | 247.50 |
-| Previous: `d3b6da95` + `d6a4135f` | 170.02, 169.99, 170.07 | 50.04 | 120.01 | 170.02 |
-| FlyDSL: `d3b6da95` + `9b3ecb3d` | 162.45, 161.97, 161.92 | 50.05 | 112.06 | 161.97 |
+| Base: Triton + FlyDSL `a0c36368` | 247.15, 247.31, 247.79 | 94.14 | 153.18 | 247.31 |
+| Previous: `d3b6da95` + `9b3ecb3d` | 161.54, 161.91, 162.75 | 49.88 | 112.02 | 161.91 |
+| FlyDSL: `d3b6da95` + `04c4a30f` | 159.09, 158.98, 159.00 | 49.86 | 109.20 | 159.00 |
 
 Measured 2026-12-20 on b08-2 in one full comparison (opbench and all seven
 replay schedules, `--previous`, `--profile`), after the accuracy phase passed.
@@ -38,14 +38,16 @@ end-to-end training speedups.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
 - Accuracy is a separate full-tensor comparison against the base saved path.
-  `d3b6da95` + `9b3ecb3d` passed all 96 single-call checks (TP1/4/8, four
+  `d3b6da95` + `04c4a30f` passed all 96 single-call checks (TP1/4/8, four
   packs, output and seven gradients, seed 77; worst relative L2 0.00139) and
   all seven TP8 replays call by call: 336 calls (output, five input
   gradients, the call's own `A_log` and `dt_bias` gradients) and 336
   per-layer accumulated parameter gradients, worst relative L2 0.00184. Zero
-  out-of-tolerance elements, zero non-finite values on either side. Its seven
-  gradients are bit-identical to `d6a4135f`'s in all 12 single-call cases.
-  The earlier forward `7ab19b1d` passed the same checks in its own run.
+  out-of-tolerance elements, zero non-finite values on either side. At TP1
+  its many-state dhu sums two K=16 products in one K=32 MFMA, so it is not
+  bit-identical to `9b3ecb3d` there (fp32 summation order only). The earlier
+  backward `9b3ecb3d` and forward `7ab19b1d` passed the same checks in their
+  own runs.
   `c57dbae8` passes the
   single-call checks but not the replays: each layer's `dt_bias` gradient
   accumulated over its microbatches had 1 element out of tolerance in
@@ -68,8 +70,8 @@ commits, not moving branch tips.
 ```bash
 set -euo pipefail
 fwd=d3b6da95c64eadbef56abb09fe391743846a0bc7
-bwd=9b3ecb3d75ed3d19f6ff38e3ed625d53d9f34b7f
-old=d6a4135fcb5dbe318bdc5e2190c40c03744759f0
+bwd=04c4a30fecfee1659b97737acc3b8010b526fe35
+old=9b3ecb3d75ed3d19f6ff38e3ed625d53d9f34b7f
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
 git fetch --no-tags https://github.com/ROCm/aiter.git "$fwd" "$bwd" "$old"
