@@ -5,8 +5,9 @@ Per (micro-batch, layer): output, the gradients of q, k, v, g and beta, and that
 A_log and dt_bias gradient (``_param``, taken before it is added to ``.grad``). After each
 micro-batch's backward: every layer's accumulated A_log and dt_bias gradient (``_accum``,
 shared by the micro-batches, never summed across layers). The dump records the schedule,
-seed and source hashes, and ``check`` refuses a dump made for other inputs. ``check`` compares element-wise with
-``abs(delta) > 0.02 + 0.02 * abs(base)`` and non-finite values on either side.
+seed and source hashes, and ``check`` refuses a dump made for other inputs. ``check``
+compares element-wise with ``abs(delta) > 0.02 + 0.02 * abs(base)`` and non-finite values
+on either side.
 Inputs are random and the schedules are proxies or synthetic bounds, not captured
 training data.
 """
@@ -16,9 +17,8 @@ import hashlib
 import json
 from pathlib import Path
 
-import torch
-
 import kda_step_replay as rp
+import torch
 
 SOURCES = ("ops/flydsl/kda_chunk_bwd.py", "ops/flydsl/kda_chunk_fwd.py",
            "ops/flydsl/kernels/kda_chunk_delta_h.py",
@@ -38,9 +38,9 @@ def compare(tag, name, x, y):
     delta = x.float() - y.float()
     bad = delta.abs() > 0.02 + 0.02 * y.float().abs()
     nonfinite, ref_nonfinite = int((~torch.isfinite(x)).sum()), int((~torch.isfinite(y)).sum())
-    row = dict(item=tag, tensor=name, numel=x.numel(), equal=torch.equal(x, y),
-               n_out_tol=int(bad.sum()), nonfinite=nonfinite, ref_nonfinite=ref_nonfinite,
-               max_abs=None, rel_l2=None)
+    row = {"item": tag, "tensor": name, "numel": x.numel(), "equal": torch.equal(x, y),
+           "n_out_tol": int(bad.sum()), "nonfinite": nonfinite, "ref_nonfinite": ref_nonfinite,
+           "max_abs": None, "rel_l2": None}
     if not (nonfinite or ref_nonfinite):
         row["max_abs"] = float(delta.abs().max())
         row["rel_l2"] = float(delta.norm() / y.float().norm().clamp_min(1e-12))
@@ -60,8 +60,9 @@ def main():
         p.error("check requires --out")
     import aiter
     root = Path(aiter.__file__).resolve().parent
-    meta = dict(schedule=args.schedule.name, schedule_sha256=sha(args.schedule), seed=args.seed,
-                layers=args.layers, aiter=str(root), sources={s: sha(root / s) for s in SOURCES})
+    meta = {"schedule": args.schedule.name, "schedule_sha256": sha(args.schedule),
+            "seed": args.seed, "layers": args.layers, "aiter": str(root),
+            "sources": {s: sha(root / s) for s in SOURCES}}
     print("META", json.dumps(meta), flush=True)
     if args.action == "dump":
         args.ref.mkdir(parents=True, exist_ok=False)
@@ -118,9 +119,9 @@ def main():
     order = []
     for m, (_, lens) in enumerate(mbs):
         cu = torch.tensor((0, *lens), dtype=torch.int64).cumsum(0).to(dev)
-        kw = dict(chunk_size=64, cu_seqlens=cu, use_qk_l2norm_in_kernel=True,
-                  use_gate_in_kernel=True, use_beta_sigmoid_in_kernel=False,
-                  safe_gate=True, lower_bound=-5.0)
+        kw = {"chunk_size": 64, "cu_seqlens": cu, "use_qk_l2norm_in_kernel": True,
+              "use_gate_in_kernel": True, "use_beta_sigmoid_in_kernel": False,
+              "safe_gate": True, "lower_bound": -5.0}
         outs, grads = [], []
         for layer in range(L):
             meta = rp.Meta()
