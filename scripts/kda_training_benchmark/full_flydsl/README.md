@@ -3,22 +3,24 @@
 ## MI350X mixed replay
 
 On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
-**247.31 to 159.00 ms/step** (35.71% less time, 1.56x speedup). The previous
-FlyDSL backward `9b3ecb3d` took 161.91 ms/step in the same run; `04c4a30f`
-uses 16x16x32 MFMAs and loads the many-state dhu's do / dv with b128 loads
-through LDS. Both use forward `d3b6da95`, which passes the per-layer
-accumulated gradient check below; the older forward `c57dbae8` fails that
-check. Peak extra allocation increased from 6.57 to 9.50 GiB versus the
-original, unchanged versus previous FlyDSL.
+**253.32 to 156.71 ms/step** (38.14% less time, 1.62x speedup). The previous
+FlyDSL pair `8c9007b6` + `83993512` took 165.88 ms/step in the same run.
+Peak extra allocation increased from 6.57 to 9.50 GiB versus the original,
+unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 247.15, 247.31, 247.79 | 94.14 | 153.18 | 247.31 |
-| Previous: `d3b6da95` + `9b3ecb3d` | 161.54, 161.91, 162.75 | 49.88 | 112.02 | 161.91 |
-| FlyDSL: `d3b6da95` + `04c4a30f` | 159.09, 158.98, 159.00 | 49.86 | 109.20 | 159.00 |
+| Base: Triton + FlyDSL `a0c36368` | 298.50, 253.32, 253.07 | 96.60 | 156.78 | 253.32 |
+| Previous: `8c9007b6` + `83993512` | 165.88, 166.39, 164.32 | 53.09 | 112.79 | 165.88 |
+| FlyDSL: `9aa26d05` + `98865eb5` | 156.45, 156.71, 158.53 | 49.11 | 107.60 | 156.71 |
 
-Measured 2026-12-20 on b08-2 in one full comparison (opbench and all seven
-replay schedules, `--previous`, `--profile`), after the accuracy phase passed.
+Measured 2026-12-21 on a02-1 with FlyDSL 0.6.0 in one TP8 comparison (TP8
+opbench and all seven TP8 replay schedules); TP8 accuracy passed in a
+separate run. TP1 and TP4 were not rerun for this pair. All repetitions are
+kept, including base's slow first one. The same run also timed all-Triton
+(Triton forward and backward, 362.97 ms/step); FlashKDA has no training
+result here, because it expects the pre-sigmoid beta and its switch fell
+back to Triton.
 
 The [mixed schedule](../schedules/tp8_proxy_4packs_x2.json) is still a proxy:
 packs 80, 83, 94 and 100 repeated twice, not captured training inputs.
@@ -29,7 +31,8 @@ end-to-end training speedups.
 - TP8 means 12 local heads, not eight devices. Each of eight microbatches
   uses 32,768 tokens, six layers, fresh cumulative lengths per step and
   microbatch, and backward in reverse layer order. Replay seed: 1234.
-- Run base, previous, FlyDSL on the same card in that order, three times.
+- Run base, previous, FlyDSL on the same card in that order, three times
+  (here with the all-Triton arms between previous and FlyDSL).
   Each process warms up for two steps, then measures three rounds of ten
   steps. Sum 48 forward and 48 backward event spans separately per step.
   Take the median of the three round means for each direction, then add
@@ -38,16 +41,14 @@ end-to-end training speedups.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
 - Accuracy is a separate full-tensor comparison against the base saved path.
-  `d3b6da95` + `04c4a30f` passed all 96 single-call checks (TP1/4/8, four
-  packs, output and seven gradients, seed 77; worst relative L2 0.00139) and
-  all seven TP8 replays call by call: 336 calls (output, five input
-  gradients, the call's own `A_log` and `dt_bias` gradients) and 336
-  per-layer accumulated parameter gradients, worst relative L2 0.00184. Zero
-  out-of-tolerance elements, zero non-finite values on either side. At TP1
-  its many-state dhu sums two K=16 products in one K=32 MFMA, so it is not
-  bit-identical to `9b3ecb3d` there (fp32 summation order only). The earlier
-  backward `9b3ecb3d` and forward `7ab19b1d` passed the same checks in their
-  own runs.
+  `9aa26d05` + `98865eb5` passed the four TP8 single-call checks (four packs,
+  output and seven gradients, seed 77; worst relative L2 0.00139) and all
+  seven TP8 replays call by call: 336 calls (output, five input gradients,
+  the call's own `A_log` and `dt_bias` gradients) and 336 per-layer
+  accumulated parameter gradients, worst relative L2 0.00184. Zero
+  out-of-tolerance elements, zero non-finite values on either side. The
+  earlier pair `d3b6da95` + `04c4a30f` passed the same checks at TP1/4/8
+  (96 single-call checks) in its own run.
   `c57dbae8` passes the
   single-call checks but not the replays: each layer's `dt_bias` gradient
   accumulated over its microbatches had 1 element out of tolerance in
@@ -56,7 +57,7 @@ end-to-end training speedups.
 
 ## Prepare source trees
 
-Use gfx950 with FlyDSL 0.5.5, PyTorch `2.10.0+rocm7.2.4.git3d3aa833`,
+Use gfx950 with FlyDSL 0.6.0, PyTorch `2.10.0+rocm7.2.4.git3d3aa833`,
 HIP `7.2.53211` and Triton `3.9.0` for this comparison.
 The benchmark branch contains the scripts, **not** the two new implementations.
 Its AITER source is the document baseline `a0c36368019dca69628f1d86680be9453be94b72`
@@ -67,7 +68,7 @@ forward revision and overlay only the backward PR's AITER additions. Keep one
 worktree per revision pair so neither replaces the other. Fetch the pinned
 commits, not moving branch tips. The pins are forward `9aa26d05` and backward
 `98865eb5`; `previous` is the pair before them, `8c9007b6` and `83993512`.
-The results above were measured at `d3b6da95` + `04c4a30f`.
+The results above were measured at `9aa26d05` + `98865eb5`.
 
 ```bash
 set -euo pipefail
