@@ -66,16 +66,16 @@ Its AITER source is the document baseline `a0c36368019dca69628f1d86680be9453be94
 From the benchmark checkout root, use fresh sibling worktrees at the exact
 forward revision and overlay only the backward PR's AITER additions. Keep one
 worktree per revision pair so neither replaces the other. Fetch the pinned
-commits, not moving branch tips. The pins are forward `9aa26d05` and backward
-`98865eb5`; `previous` is the pair before them, `8c9007b6` and `83993512`.
+commits, not moving branch tips. The pins are forward `aaf46b59` and backward
+`ca7eb368`; `previous` is the pair before them, `9aa26d05` and `98865eb5`.
 The results above were measured at `9aa26d05` + `98865eb5`.
 
 ```bash
 set -euo pipefail
-fwd=9aa26d053f9262b1f5821b15daa32e27040f0f74
-bwd=98865eb5264a8f8eecca73efe686edf8047f1466
-old_fwd=8c9007b6c9901c725fbad7566728317d30a671b3
-old_bwd=83993512bcc393edc3a6852a5831d6b6ef0fefb2
+fwd=aaf46b5938b8d6f543aa0ae55892de5df46446fe
+bwd=ca7eb3681381cb5b69d0f53b0dcd727c2d2fe3c9
+old_fwd=9aa26d053f9262b1f5821b15daa32e27040f0f74
+old_bwd=98865eb5264a8f8eecca73efe686edf8047f1466
 main=1e956e707f8f4578360b8a5f286ffeb16202c8c1  # main as merged into the backward PR
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
