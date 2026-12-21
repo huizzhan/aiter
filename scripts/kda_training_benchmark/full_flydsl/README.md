@@ -67,15 +67,15 @@ From the benchmark checkout root, use fresh sibling worktrees at the exact
 forward revision and overlay only the backward PR's AITER additions. Keep one
 worktree per revision pair so neither replaces the other. Fetch the pinned
 commits, not moving branch tips. The pins are forward `aaf46b59` and backward
-`ca7eb368`; `previous` is the pair before them, `9aa26d05` and `98865eb5`.
+`abc7a464`; `previous` is the pair before them, `aaf46b59` and `ca7eb368`.
 The results above were measured at `9aa26d05` + `98865eb5`.
 
 ```bash
 set -euo pipefail
 fwd=aaf46b5938b8d6f543aa0ae55892de5df46446fe
-bwd=ca7eb3681381cb5b69d0f53b0dcd727c2d2fe3c9
-old_fwd=9aa26d053f9262b1f5821b15daa32e27040f0f74
-old_bwd=98865eb5264a8f8eecca73efe686edf8047f1466
+bwd=abc7a464b2aca32ec434b87d43e705e00f2148a2
+old_fwd=aaf46b5938b8d6f543aa0ae55892de5df46446fe
+old_bwd=ca7eb3681381cb5b69d0f53b0dcd727c2d2fe3c9
 main=1e956e707f8f4578360b8a5f286ffeb16202c8c1  # main as merged into the backward PR
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
