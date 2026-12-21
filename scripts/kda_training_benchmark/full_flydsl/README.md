@@ -3,24 +3,26 @@
 ## MI350X mixed replay
 
 On one AMD Instinct MI350X, the FlyDSL path reduced KDA time from
-**253.32 to 156.71 ms/step** (38.14% less time, 1.62x speedup). The previous
-FlyDSL pair `8c9007b6` + `83993512` took 165.88 ms/step in the same run.
-Peak extra allocation increased from 6.57 to 9.50 GiB versus the original,
-unchanged versus previous FlyDSL.
+**294.93 to 145.79 ms/step** (50.57% less time, 2.02x speedup). The previous
+FlyDSL pair `aaf46b59` + `abc7a464` took 146.79 ms/step in the same run;
+the repetitions of the two pairs overlap, so this schedule shows no clear gain
+over previous. Peak extra allocation increased from 6.57 to 9.50 GiB versus
+the original, unchanged versus previous FlyDSL.
 
 | Implementation | Three repetitions (ms/step) | Forward | Backward | Total (ms/step) |
 |---|---|---:|---:|---:|
-| Base: Triton + FlyDSL `a0c36368` | 298.50, 253.32, 253.07 | 96.60 | 156.78 | 253.32 |
-| Previous: `8c9007b6` + `83993512` | 165.88, 166.39, 164.32 | 53.09 | 112.79 | 165.88 |
-| FlyDSL: `9aa26d05` + `98865eb5` | 156.45, 156.71, 158.53 | 49.11 | 107.60 | 156.71 |
+| Base: Triton + FlyDSL `a0c36368` | 250.85, 294.93, 297.80 | 122.28 | 172.65 | 294.93 |
+| Previous: `aaf46b59` + `abc7a464` | 147.25, 144.60, 146.79 | 43.35 | 103.44 | 146.79 |
+| FlyDSL: `44b056c6` + `abc7a464` | 146.28, 145.61, 145.79 | 41.45 | 104.34 | 145.79 |
 
-Measured 2026-12-21 on a02-1 with FlyDSL 0.6.0 in one TP8 comparison (TP8
+Measured 2026-12-22 on a02-1 with FlyDSL 0.6.0 in one TP8 comparison (TP8
 opbench and all seven TP8 replay schedules); TP8 accuracy passed in a
 separate run. TP1 and TP4 were not rerun for this pair. All repetitions are
 kept, including base's slow first one. The same run also timed all-Triton
-(Triton forward and backward, 362.97 ms/step); FlashKDA has no training
-result here, because it expects the pre-sigmoid beta and its switch fell
-back to Triton.
+(Triton forward and backward, 321.45 ms/step). FlashKDA: N/A. Its forward
+expects the pre-sigmoid beta; in the one profiled round its switch fell back
+to Triton (same kernels and counts as all-Triton), and the other runs record
+only the switch, so no native FlashKDA result is reported.
 
 The [mixed schedule](../schedules/tp8_proxy_4packs_x2.json) is still a proxy:
 packs 80, 83, 94 and 100 repeated twice, not captured training inputs.
@@ -41,7 +43,7 @@ end-to-end training speedups.
   Extra memory is the median of the three process peaks (maximum over
   inner rounds per process).
 - Accuracy is a separate full-tensor comparison against the base saved path.
-  `9aa26d05` + `98865eb5` passed the four TP8 single-call checks (four packs,
+  `44b056c6` + `abc7a464` passed the four TP8 single-call checks (four packs,
   output and seven gradients, seed 77; worst relative L2 0.00139) and all
   seven TP8 replays call by call: 336 calls (output, five input gradients,
   the call's own `A_log` and `dt_bias` gradients) and 336 per-layer
@@ -68,7 +70,7 @@ forward revision and overlay only the backward PR's AITER additions. Keep one
 worktree per revision pair so neither replaces the other. Fetch the pinned
 commits, not moving branch tips. The pins are forward `44b056c6` and backward
 `abc7a464`; `previous` is the pair before them, `aaf46b59` and `abc7a464`.
-The results above were measured at `9aa26d05` + `98865eb5`.
+The results above were measured at these pins.
 
 ```bash
 set -euo pipefail
