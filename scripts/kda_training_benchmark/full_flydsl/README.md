@@ -64,26 +64,30 @@ Its AITER source is the document baseline `a0c36368019dca69628f1d86680be9453be94
 
 From the benchmark checkout root, use fresh sibling worktrees at the exact
 forward revision and overlay only the backward PR's AITER additions. Keep one
-worktree per backward revision so neither replaces the other. Fetch the pinned
-commits, not moving branch tips.
+worktree per revision pair so neither replaces the other. Fetch the pinned
+commits, not moving branch tips. The pins are forward `9aa26d05` and backward
+`98865eb5`; `previous` is the pair before them, `8c9007b6` and `83993512`.
+The results above were measured at `d3b6da95` + `04c4a30f`.
 
 ```bash
 set -euo pipefail
-fwd=d3b6da95c64eadbef56abb09fe391743846a0bc7
-bwd=04c4a30fecfee1659b97737acc3b8010b526fe35
-old=9b3ecb3d75ed3d19f6ff38e3ed625d53d9f34b7f
+fwd=9aa26d053f9262b1f5821b15daa32e27040f0f74
+bwd=98865eb5264a8f8eecca73efe686edf8047f1466
+old_fwd=8c9007b6c9901c725fbad7566728317d30a671b3
+old_bwd=83993512bcc393edc3a6852a5831d6b6ef0fefb2
+main=1e956e707f8f4578360b8a5f286ffeb16202c8c1  # main as merged into the backward PR
 fly="$PWD/../aiter-kda-full"
 previous="$PWD/../aiter-kda-previous"
-git fetch --no-tags https://github.com/ROCm/aiter.git "$fwd" "$bwd" "$old"
+git fetch --no-tags https://github.com/ROCm/aiter.git \
+    "$fwd" "$bwd" "$old_fwd" "$old_bwd" "$main"
 git submodule update --init --recursive
-prepare() {  # worktree, backward revision
-    git worktree add --detach "$1" "$fwd"
-    git diff --binary 6d432d9671ce0b21621d650f81f600ad8d7782f2 "$2" -- aiter/ |
-        git -C "$1" apply -
+prepare() {  # worktree, forward revision, backward revision
+    git worktree add --detach "$1" "$2"
+    git diff --binary "$main" "$3" -- aiter/ | git -C "$1" apply -
     git -C "$1" submodule update --init --recursive
 }
-prepare "$previous" "$old"
-prepare "$fly" "$bwd"
+prepare "$previous" "$old_fwd" "$old_bwd"
+prepare "$fly" "$fwd" "$bwd"
 ```
 
 This includes backward configuration tables, varlen helpers and delta-H.
